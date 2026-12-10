@@ -261,8 +261,7 @@ class Companion:
         y = max(0, self.root.winfo_screenheight()-self.HEIGHT-90)
         try:
             saved = read_json(self.settings)
-            x = max(0, min(int(saved.get('x', x)), self.root.winfo_screenwidth()-self.WIDTH))
-            y = max(0, min(int(saved.get('y', y)), self.root.winfo_screenheight()-self.HEIGHT))
+            x,y = self.clamp_pet_position(int(saved.get('x', x)),int(saved.get('y', y)))
             self.expanded = bool(saved.get('expanded', True))
             saved_sound = saved.get('sound_enabled', True) is not False
             self.quota_refresh.enabled = saved.get('quota_auto_refresh', True) is not False
@@ -1020,6 +1019,19 @@ class Companion:
         self.drag_start = (x,y,self.root.winfo_x(),self.root.winfo_y(),True)
         self.dragged = False
 
+    def clamp_pet_position(self, x, y):
+        left,top = 0,0
+        width,height = self.root.winfo_screenwidth(),self.root.winfo_screenheight()
+        if os.name == 'nt':
+            metrics = ctypes.windll.user32.GetSystemMetrics
+            left,top,width,height = (metrics(index) for index in (76,77,78,79))
+        # The transparent parent extends well above the visible character.
+        # Allow its origin off-screen while keeping the character reachable.
+        margin = 96
+        pet_y = PET_Y+getattr(self,'post_layout_offset',0)
+        return (max(left+margin-PET_X,min(x,left+width-margin-PET_X)),
+                max(top+margin-pet_y,min(y,top+height-margin-pet_y)))
+
     def drag(self, event):
         if self.drag_start:
             self.animation.touch(time.monotonic())
@@ -1029,7 +1041,7 @@ class Companion:
                 self.cancel_pending_click()
                 self.double_click = False
                 self.dragged = True
-                next_x,next_y = max(0,wx+dx),max(0,wy+dy)
+                next_x,next_y = self.clamp_pet_position(wx+dx,wy+dy)
                 if self.drag_start[4]:
                     if self.interaction != 'drag':
                         self.react('drag')
@@ -1198,7 +1210,7 @@ def main():
         if sys.stderr is None:
             sys.stderr = crash_log
         faulthandler.enable(file=crash_log)
-        logging.info('Desktop companion 0.4.10 starting, pid=%s',os.getpid())
+        logging.info('Desktop companion 0.4.11 starting, pid=%s',os.getpid())
         app = Companion(args.usage,args.settings,args.windowed)
         app.root.mainloop()
         logging.info('Desktop companion closed normally')

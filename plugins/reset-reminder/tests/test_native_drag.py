@@ -96,6 +96,28 @@ def exercise_native_input(directory):
             assert app.click_count == 1, app.click_count
             assert not sprite.pointer_down
             assert len(app.frame_times)>60, len(app.frame_times)
+            # A tall transparent parent must not stop the character halfway
+            # up the display. Test the actual Tk window at negative origins.
+            from desktop_pet import PET_X, PET_Y
+            from types import SimpleNamespace
+            for center_x,center_y in ((300,150),(150,120),(900,200)):
+                origin_x,origin_y = app.root.winfo_x(),app.root.winfo_y()
+                start_x = origin_x+PET_X
+                start_y = origin_y+PET_Y+app.post_layout_offset
+                app.press_pet(start_x,start_y)
+                target = SimpleNamespace(x_root=center_x,y_root=center_y)
+                app.drag(target)
+                app.root.update_idletasks()
+                actual_x = app.root.winfo_x()+PET_X
+                actual_y = app.root.winfo_y()+PET_Y+app.post_layout_offset
+                assert (actual_x,actual_y)==(center_x,center_y), (actual_x,actual_y)
+                assert app.root.winfo_y()<0
+                app.release(target)
+            assert app.drag_start is None
+            app.save()
+            saved=json.loads(app.settings.read_text('utf-8'))
+            assert saved['y']<0, saved
+            assert app.clamp_pet_position(saved['x'],saved['y'])==(saved['x'],saved['y'])
             try:
                 sprite.present(b'bad buffer',0,0)
                 raise AssertionError('Invalid pixel buffer accepted')

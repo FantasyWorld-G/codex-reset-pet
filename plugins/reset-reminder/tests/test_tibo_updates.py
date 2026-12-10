@@ -206,6 +206,8 @@ def ui_worker(directory):
             if app.tibo_busy or app.translation_pending:
                 app.root.after(50,verify)
                 return
+            # Text wrapping and the adaptive card resize run on idle callbacks.
+            app.root.update_idletasks()
             assert not errors,errors
             assert app.tibo_refresh_button['state']=='normal'
             verify_layout()
