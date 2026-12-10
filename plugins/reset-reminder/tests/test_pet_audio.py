@@ -268,6 +268,10 @@ def exercise_ui():
             assert [call[0] for call in backend.calls] == ['drag', 'land'], backend.calls
             backend.calls.clear()
             app.audio.clock = lambda: 1000
+            # Leave room for the 180px drag before reaching the desktop edge.
+            start_x,start_y = app.clamp_pet_position(0,0)
+            app.root.geometry(f'+{start_x}+{start_y}')
+            app.root.update_idletasks()
             app.press_pet(100, 100)
             for pointer_x in (279, 280, 450, 290):
                 app.drag(SimpleNamespace(x_root=pointer_x, y_root=100))
