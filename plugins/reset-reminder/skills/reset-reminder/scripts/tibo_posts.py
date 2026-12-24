@@ -1,8 +1,11 @@
-"""Read Tibo's public X profile without signing in or executing page scripts."""
+"""Read the latest visible public Tibo post from a rendered browser page."""
 from datetime import datetime
-from html.parser import HTMLParser
 import json
 import re
+from pathlib import Path
+import os
+import subprocess
+import sys
 import textwrap
 import time
 from urllib.parse import urlencode
@@ -14,88 +17,55 @@ from check_reset import CN
 HANDLE = 'thsottiaux'
 PROFILE_URL = f'https://x.com/{HANDLE}'
 TRANSLATE_URL = 'https://translate.googleapis.com/translate_a/single'
-POST_PATH = re.compile(r'/([a-zA-Z0-9_]+)/status/([0-9]{16,20})')
-MAX_HTML = 2_000_000
+class BrowserReadError(ValueError):
+    pass
 
 
-class ProfilePosts(HTMLParser):
-    def __init__(self):
-        super().__init__()
-        self.articles = 0
-        self.permalink = None
-        self.body_depth = 0
-        self.body = []
-        self.body_read = False
-        self.posts = []
-
-    def handle_starttag(self, tag, attributes):
-        if tag == 'article':
-            self.articles += 1
-        if self.articles != 1:
-            return
-        attrs = dict(attributes)
-        if self.body_depth:
-            if tag == 'div':
-                self.body_depth += 1
-            elif tag == 'br':
-                self.body.append('\n')
-            return
-        if tag == 'a' and self.permalink is None:
-            self.permalink = POST_PATH.fullmatch(attrs.get('href') or '')
-        if attrs.get('data-slot') == 'embedded-tweet-frame':
-            self.body_read = True
-        if (tag == 'div' and self.permalink and not self.body_read
-                and self.permalink[1].lower() == HANDLE
-                and (attrs.get('data-testid') == 'tweetText'
-                     or (attrs.get('dir') == 'auto'
-                         and 'whitespace-pre-wrap' in (attrs.get('class') or '').split()))):
-            self.body_depth = 1
-            self.body_read = True
-
-    def handle_data(self, data):
-        if self.articles == 1 and self.body_depth:
-            self.body.append(data)
-
-    def handle_endtag(self, tag):
-        if tag == 'div' and self.articles == 1 and self.body_depth:
-            self.body_depth -= 1
-        if tag != 'article' or not self.articles:
-            return
-        self.articles -= 1
-        if self.articles:
-            return
-        if self.permalink and self.permalink[1].lower() == HANDLE:
-            self.posts.append((int(self.permalink[2]), ''.join(self.body).strip()))
-        self.permalink = None
-        self.body_depth = 0
-        self.body = []
-        self.body_read = False
-
-
-def fetch_latest_post(cancel=None):
+def fetch_latest_post(cancel=None, path=None):
     if cancel is not None and cancel.is_set():
         raise ValueError('已取消')
-    request = Request(PROFILE_URL, headers={
-        'User-Agent':'Mozilla/5.0', 'Accept':'text/html',
-    })
-    with urlopen(request, timeout=10) as response:
-        if response.geturl().rstrip('/') != PROFILE_URL:
-            raise ValueError('X 主页未返回公开时间线')
-        raw = response.read(MAX_HTML + 1)
-    if len(raw) > MAX_HTML:
-        raise ValueError('X 主页响应过大')
-    if cancel is not None and cancel.is_set():
-        raise ValueError('已取消')
-    parser = ProfilePosts()
-    parser.feed(raw.decode('utf-8'))
-    parser.close()
-    if not parser.posts:
-        raise ValueError('X 主页未返回 Tibo 的帖子')
-    post_id, body = max(parser.posts, key=lambda post:post[0])
-    now = time.time()
-    if not post_time(str(post_id), now):
-        raise ValueError('X 帖子发布时间无效')
-    return {'id':str(post_id), 'body':body, 'captured_at':now}
+    if path is None:
+        raise BrowserReadError('未配置取帖浏览器')
+    python = Path(sys.executable)
+    if python.name.lower()=='pythonw.exe':
+        python = python.with_name('python.exe')
+    command = [str(python),'-X','utf8',str(Path(__file__).with_name('tibo_browser.py')),
+               '--profile',str(Path(path).parent/'tibo-browser-profile')]
+    flags = subprocess.CREATE_NO_WINDOW if os.name=='nt' else 0
+    process = subprocess.Popen(command,stdout=subprocess.PIPE,stderr=subprocess.PIPE,
+                               text=True,encoding='utf-8',creationflags=flags)
+    deadline = time.monotonic()+60
+    try:
+        while True:
+            if cancel is not None and cancel.is_set():
+                raise BrowserReadError('已取消')
+            if time.monotonic()>=deadline:
+                raise BrowserReadError('取帖浏览器连接超时')
+            try:
+                output,_ = process.communicate(timeout=.2)
+                break
+            except subprocess.TimeoutExpired:
+                continue
+        try:
+            result = json.loads(output)
+        except ValueError:
+            raise BrowserReadError('取帖浏览器返回异常') from None
+        if not isinstance(result,dict):
+            raise BrowserReadError('取帖浏览器返回异常')
+        if process.returncode or 'error' in result:
+            raise BrowserReadError(result.get('error','取帖失败'))
+        if (post_time(result.get('id'),time.time()) is None
+                or not isinstance(result.get('body'),str)):
+            raise BrowserReadError('浏览器帖子格式无效')
+        return result
+    finally:
+        if process.poll() is None:
+            process.terminate()
+            try:
+                process.communicate(timeout=3)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.communicate()
 
 
 def translate_post(body, cancel=None):

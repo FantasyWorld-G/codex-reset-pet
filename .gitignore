@@ -9,6 +9,9 @@ dist/
 usage.json
 desktop-usage.json
 tibo-forecast.json
+tibo-updates.json
+browser-post.json
+tibo-browser-profile/
 tibo-forecast.json.*.tmp
 auto-redeem.json
 auto-redeem-state.json
