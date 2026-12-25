@@ -8,7 +8,7 @@ param(
     [switch]$NoPath
 )
 $ErrorActionPreference = 'Stop'
-$Version = '0.4.12'
+$Version = '0.4.13'
 $Repository = 'FantasyWorld-G/codex-reset-pet'
 $InstallRoot = [IO.Path]::GetFullPath($InstallRoot)
 $appRoot = Join-Path $InstallRoot ('app/'+$Version)
@@ -86,6 +86,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Dependency installation failed; rerun to retry.' }
     & $runtimePython -c 'import tkinter; from PIL import Image,ImageTk,ImageDraw,ImageFont'
     if ($LASTEXITCODE -ne 0) { throw 'Runtime dependency check failed.' }
+    & (Join-Path $appRoot 'scripts/setup_webview.ps1') -TemporaryRoot $temporaryRoot
     & $runtimePython (Join-Path $appRoot 'scripts/verify_bundle.py')
     if ($LASTEXITCODE -ne 0) { throw 'The voice resources are missing or damaged. Use the complete installation package.' }
     $pythonw = Join-Path $runtimeRoot 'Scripts/pythonw.exe'

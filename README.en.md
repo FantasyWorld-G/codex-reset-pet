@@ -13,14 +13,14 @@ This is an independent local desktop application and Codex skill plugin, not an 
 
 ## Install through Codex (plugin first)
 
-Current version: **v0.4.12**, including nine interaction voices, a ten-second progressive quota alert, and three anxious expression stages. Download and extract the complete release, then double-click **install.cmd** to install/upgrade and launch, or use the Codex setup below.
+Current version: **v0.4.13**, including nine interaction voices, a ten-second progressive quota alert, and three anxious expression stages. Download and extract the complete release, then double-click **install.cmd** to install/upgrade and launch, or use the Codex setup below.
 
  For first-time setup, run these two steps in **PowerShell or Codex's PowerShell terminal**.
 
 **1. Install the companion plugin** (skip if already installed):
 
 ```powershell
-codex plugin marketplace add FantasyWorld-G/codex-reset-pet --ref v0.4.12
+codex plugin marketplace add FantasyWorld-G/codex-reset-pet --ref v0.4.13
 codex plugin add reset-reminder@codex-reset-pet
 ```
 
@@ -28,7 +28,7 @@ codex plugin add reset-reminder@codex-reset-pet
 
 ```powershell
 $file = "$env:TEMP\codex-reset-pet-install.ps1"
-Invoke-WebRequest -UseBasicParsing 'https://raw.githubusercontent.com/FantasyWorld-G/codex-reset-pet/v0.4.12/install.ps1' -OutFile $file
+Invoke-WebRequest -UseBasicParsing 'https://raw.githubusercontent.com/FantasyWorld-G/codex-reset-pet/v0.4.13/install.ps1' -OutFile $file
 powershell -NoProfile -ExecutionPolicy Bypass -File $file -SkipPlugin
 ```
 
@@ -95,7 +95,7 @@ In a new Codex chat, send:
 
 You can drag the character to the upper and left areas of the desktop and across connected screens.
 
-Tibo updates load the public profile in an isolated Microsoft Edge session only when you select 刷新帖子. Startup displays the previous cache. If sign-in or verification is required, open the browser from the pet’s browser setup menu.
+Select 刷新帖子 (Refresh post) to read the public X profile. If the HTML has no posts, the pet uses an embedded WebView2 session to load the page scripts. No browser extension is needed. Startup only shows cached posts. The first refresh may take over a minute. Sign-in prompts, verification and connection failures leave the previous post in place.
 
 The bubble shows quota, credit expiry, Tibo’s latest X post, and the previous reset. Times use Beijing time. Account countdowns use urgency colors. The post card displays the original text and links to the post. Select 翻译 to show a Simplified Chinese translation. Automatic expiring-credit redemption is off by default and requires explicit opt-in; it cannot be guaranteed while asleep or offline.
 

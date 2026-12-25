@@ -1,4 +1,5 @@
 import errno
+import json
 import os
 from pathlib import Path
 import subprocess,sys,tempfile,threading,time,traceback,unittest
@@ -40,51 +41,105 @@ class TiboTests(unittest.TestCase):
                 app.tibo_thread.join(timeout=3)
                 app.tick_tibo(time.time())
                 fetch.assert_called_once()
+                self.assertEqual(fetch.call_args.kwargs['profile'],Path(folder)/'tibo-webview')
                 fetch_history.assert_called_once()
                 self.assertEqual(app.tibo_post_model['body'],'New post')
                 self.assertFalse(app.tibo_busy)
                 app.tick_tibo(time.time()+3600)
                 self.assertEqual(fetch.call_count,1)
+                fetch.return_value=post(time.time()-1000,'Outdated')
+                app.tibo_refresh_button.invoke()
+                app.tibo_thread.join(timeout=3)
+                app.tick_tibo(time.time())
+                self.assertEqual(app.tibo_post_model['body'],'New post')
+                self.assertIn('较早',app.tibo_post_model['status'])
             finally:
                 app.close()
 
-    def test_browser_process_supplies_post_without_http_scraping(self):
-        import json
-        result=post(time.time())
-        with patch.object(posts.subprocess,'Popen') as launch:
-            process=launch.return_value
-            process.communicate.return_value=(json.dumps(result),'')
-            process.returncode=0
-            process.poll.return_value=0
-            self.assertEqual(posts.fetch_latest_post(path=Path('data/browser-post.json')),result)
-        command=launch.call_args.args[0]
-        self.assertIn('--profile',command)
-        self.assertTrue(command[3].endswith('tibo_browser.py'))
-        self.assertTrue(command[-1].endswith('tibo-browser-profile'))
+    def test_latest_public_x_post_ignores_old_pins_and_quoted_posts(self):
+        older=post(NOW-3600)['id']
+        newest=post()['id']
+        foreign=post(NOW+1)['id']
+        html=f"""
+            <article><a href="/thsottiaux/status/{older}">Pinned</a>
+              <div dir="auto" class="whitespace-pre-wrap">Old post</div></article>
+            <article><a href="/other/status/{foreign}">Other</a>
+              <a href="/thsottiaux/status/{foreign}">Quoted</a></article>
+            <article><a href="/thsottiaux/status/{newest}">Latest</a>
+              <div dir="auto" class="whitespace-pre-wrap"><span>Nothing about resets &amp; more</span><br>Second line</div>
+              <div data-slot="embedded-tweet-frame"><div dir="auto" class="whitespace-pre-wrap">Quote</div></div>
+            </article>"""
+        with patch.object(posts,'urlopen') as request, patch.object(posts.time,'time',return_value=NOW):
+            response=request.return_value.__enter__.return_value
+            response.geturl.return_value=posts.PROFILE_URL
+            response.read.return_value=html.encode()
+            result=posts.fetch_latest_post()
+        self.assertEqual(result['id'],newest)
+        self.assertEqual(result['body'],'Nothing about resets & more\nSecond line')
+        self.assertEqual(request.call_args.args[0].full_url,posts.PROFILE_URL)
+        self.assertNotIn('Authorization',request.call_args.args[0].headers)
+        view=posts.post_view(result,NOW)
+        self.assertEqual(view['date'],tibo.clock_label(NOW)+' · @thsottiaux')
+        self.assertEqual(view['url'],posts.PROFILE_URL+'/status/'+newest)
 
-    def test_browser_failure_preserves_specific_reason(self):
-        import json
-        with patch.object(posts.subprocess,'Popen') as launch:
-            process=launch.return_value
-            process.communicate.return_value=(json.dumps({'error':'请先登录取帖浏览器'}),'')
-            process.returncode=1
-            process.poll.return_value=1
-            with self.assertRaisesRegex(posts.BrowserReadError,'登录'):
-                posts.fetch_latest_post(path=Path('data/browser-post.json'))
+    def test_dynamic_fallback_only_for_empty_public_timeline(self):
+        profile=Path('isolated')
+        with patch.object(posts,'urlopen') as request, patch.object(
+                posts,'read_webview',return_value=post()) as render:
+            response=request.return_value.__enter__.return_value
+            response.geturl.return_value=posts.PROFILE_URL
+            response.read.return_value=b'<script>isSsrDisabled=true</script>'
+            self.assertEqual(posts.fetch_latest_post(profile=profile),post())
+            render.assert_called_once_with(profile,None)
+            response.geturl.return_value='https://x.com/i/flow/login'
+            with self.assertRaises(posts.PostReadError):
+                posts.fetch_latest_post(profile=profile)
+            request.side_effect=URLError(TimeoutError())
+            with self.assertRaises(URLError):
+                posts.fetch_latest_post(profile=profile)
+            self.assertEqual(render.call_count,1)
 
-    def test_browser_cancel_reaps_child_process(self):
+    def test_dynamic_post_filters_future_and_invalid_rows(self):
+        with patch.object(posts.time,'time',return_value=NOW):
+            rows=[post(NOW-3600),None,post(NOW+900),post(),dict(post(),id='bad')]
+            self.assertEqual(posts.rendered_post(json.dumps(rows)),post())
+        for result,hint in [('login','登录'),('challenge','验证'),('http429','频繁'),
+                            ('runtime','WebView2'),('[]','有效帖子'),('not json','异常')]:
+            with self.assertRaisesRegex(posts.PostReadError,hint):
+                posts.rendered_post(result)
+
+    @unittest.skipUnless(os.name=='nt','Windows WebView2 helper')
+    def test_cancel_during_render_stops_reader(self):
         cancel=threading.Event()
-        with patch.object(posts.subprocess,'Popen') as launch:
-            process=launch.return_value
+        def pending(timeout=None):
+            if timeout is not None:
+                cancel.set()
+                raise subprocess.TimeoutExpired('TiboReader',timeout)
+            return b'',None
+        with patch.object(posts,'READER',Path(__file__)),patch.object(posts.subprocess,'Popen') as launch:
+            process=launch.return_value.__enter__.return_value
+            process.communicate.side_effect=pending
             process.poll.return_value=None
-            process.communicate.side_effect=[
-                posts.subprocess.TimeoutExpired('browser',.2),
-                posts.subprocess.TimeoutExpired('browser',3),('','')]
-            with patch.object(cancel,'is_set',side_effect=[False,False,True]):
-                with self.assertRaisesRegex(posts.BrowserReadError,'取消'):
-                    posts.fetch_latest_post(cancel=cancel,path=Path('data/browser-post.json'))
-            process.terminate.assert_called_once()
+            with self.assertRaisesRegex(ValueError,'取消'):
+                posts.read_webview(Path('temp'),cancel)
             process.kill.assert_called_once()
+
+    def test_media_post_does_not_take_body_from_quoted_author(self):
+        parser=posts.ProfilePosts()
+        post_id=post()['id']
+        parser.feed(f"""<article><a href="/thsottiaux/status/{post_id}">Latest</a>
+            <div data-slot="embedded-tweet-frame">
+              <div class="whitespace-pre-wrap" dir="auto">Someone else's quote</div>
+            </div></article>""")
+        self.assertEqual(parser.posts,[(int(post_id),'')])
+
+    def test_login_or_empty_profile_is_a_fetch_failure(self):
+        with patch.object(posts,'urlopen') as request:
+            response=request.return_value.__enter__.return_value
+            for url in ('https://x.com/i/flow/login',posts.PROFILE_URL):
+                response.geturl.return_value=url
+                response.read.return_value=b'<html>Please log in</html>'
+                with self.assertRaises(ValueError):posts.fetch_latest_post()
 
     def test_cached_post_retained_when_x_is_unavailable(self):
         view=posts.post_view(post(),NOW,'无网络连接')
@@ -92,6 +147,50 @@ class TiboTests(unittest.TestCase):
         self.assertEqual(view['status'],'无网络连接 · 显示缓存')
         self.assertIn('缓存',posts.post_view(post(),NOW+601)['status'])
         self.assertEqual(posts.post_view(None,NOW,'连接失败')['url'],'')
+
+    def test_empty_javascript_shell_reports_reason_and_preserves_cache(self):
+        for shell in (b'<script>isSsrDisabled=true</script>',
+                      b'<script>{"isSsrDisabled":true}</script>'):
+            with self.subTest(shell=shell), patch.object(posts,'urlopen') as request:
+                response=request.return_value.__enter__.return_value
+                response.geturl.return_value=posts.PROFILE_URL
+                response.read.return_value=shell
+                with self.assertRaises(posts.PostReadError) as caught:
+                    posts.fetch_latest_post()
+                message=pet.connection_message(caught.exception)
+                self.assertIn('页面框架',message)
+                view=posts.post_view(post(),NOW,message)
+                self.assertEqual(view['body'],'New post')
+                self.assertEqual(view['status'],message+' · 显示缓存')
+                self.assertFalse(posts.post_view(None,NOW,message)['has_text'])
+
+    def test_http_fetch_cancels_before_request_or_after_read(self):
+        cancel=threading.Event()
+        cancel.set()
+        with patch.object(posts,'urlopen') as request:
+            with self.assertRaisesRegex(ValueError,'取消'):
+                posts.fetch_latest_post(cancel)
+            request.assert_not_called()
+            cancel.clear()
+            response=request.return_value.__enter__.return_value
+            response.geturl.return_value=posts.PROFILE_URL
+            def read(_):
+                cancel.set()
+                return b'<html></html>'
+            response.read.side_effect=read
+            with self.assertRaisesRegex(ValueError,'取消'):
+                posts.fetch_latest_post(cancel)
+            self.assertEqual(request.call_args.kwargs['timeout'],10)
+
+    def test_oversized_or_invalid_html_reports_source_error(self):
+        for raw,message in ((b'x'*(posts.MAX_HTML+1),'响应过大'),(b'\xff','格式无效')):
+            with self.subTest(message=message), patch.object(posts,'urlopen') as request:
+                response=request.return_value.__enter__.return_value
+                response.geturl.return_value=posts.PROFILE_URL
+                response.read.return_value=raw
+                with self.assertRaisesRegex(posts.PostReadError,message):
+                    posts.fetch_latest_post()
+                response.read.assert_called_once_with(posts.MAX_HTML+1)
 
     def test_network_errors_have_distinct_messages(self):
         for error, message in (
@@ -173,7 +272,7 @@ def ui_worker(directory):
     app.draw();app.root.update()
     errors=[];calls=[];release=threading.Event()
     app.root.report_callback_exception=lambda kind,value,tb:errors.append(str(value))
-    def fetch(cancel,path=None):
+    def fetch(cancel,profile=None):
         calls.append(1)
         release.wait(2)
         if len(calls)==1:raise URLError(OSError(errno.ENETUNREACH,'simulated offline'))

@@ -21,7 +21,7 @@ from datetime import datetime
 from http.client import HTTPException
 from urllib.error import HTTPError, URLError
 from PIL import Image, ImageTk, ImageDraw, ImageFont
-from functools import lru_cache
+from functools import lru_cache, partial
 from collections import deque
 from types import SimpleNamespace
 from layered_sprite import LayeredSprite, premultiplied_bgra
@@ -32,7 +32,7 @@ from refresh_usage import RefreshError, fetch_snapshot, save_snapshot
 from quota_refresh import QuotaRefresh
 from quota_alert import QuotaAlert
 from tibo_history import fetch_history, history_view, source_url
-from tibo_posts import fetch_latest_post, post_view, translate_post, BrowserReadError
+from tibo_posts import fetch_latest_post, post_view, translate_post, PostReadError
 from auto_redeem import run_cycle, read_config, valid_policy, exact_credit_client, card_rows
 from refresh_usage import account_operation, make_snapshot
 from launch_desktop import in_windows_job, windows_job_flags
@@ -53,7 +53,7 @@ CONNECTION_WARNING = '#ffb879'
 
 
 def connection_message(error):
-    if isinstance(error,BrowserReadError):
+    if isinstance(error,PostReadError):
         return str(error)
     if isinstance(error, HTTPError):
         return '获取失败'
@@ -230,7 +230,6 @@ class Companion:
         self.auto_revision=0
         self.auto_thread=None
         self.tibo_enabled = tibo_enabled
-        self.browser_post_path = self.usage.with_name('browser-post.json')
         self.tibo_path = self.usage.with_name('tibo-updates.json')
         self.tibo_snapshots = {}
         self.tibo_results = queue.Queue()
@@ -629,7 +628,10 @@ class Companion:
         key = (post['url'],post['body'])
         result_key, translation, translation_error = self.translation_result
         body = post['body']
-        status = '正在读取 X 主页…' if self.tibo_busy else post['status']
+        status = post['status']
+        if self.tibo_busy:
+            status = ('正在加载公开帖子，请稍候…' if time.monotonic() - self.tibo_started >= 10
+                      else '正在读取 X 主页…')
         warning = 'post' in self.tibo_errors and not self.tibo_busy
         if self.translation_pending == key:
             status = ' · '.join(filter(None,(status,'正在翻译…')))
@@ -699,15 +701,23 @@ class Companion:
         if self.closed or self.tibo_busy or not self.tibo_enabled:
             return
         self.tibo_busy = True
+        self.tibo_started = time.monotonic()
         self.tibo_refresh_button.configure(text='读取中',state='disabled')
         cached = self.tibo_snapshots.copy()
         def worker():
             refreshed = {}
             errors = {}
-            for key, fetch in (('post',lambda cancel:fetch_latest_post(
-                    cancel=cancel,path=self.browser_post_path)), ('history',fetch_history)):
+            fetch_post = partial(fetch_latest_post, profile=self.tibo_path.with_name('tibo-webview'))
+            for key, fetch in (('post',fetch_post), ('history',fetch_history)):
                 try:
-                    refreshed[key] = fetch(cancel=self.refresh_cancel)
+                    result = fetch(cancel=self.refresh_cancel)
+                    if key == 'post':
+                        previous = cached.get(key)
+                        if (post_view(previous, time.time())['url']
+                                and int(result['id']) < int(previous['id'])):
+                            errors[key] = 'X 仅返回较早帖子'
+                            continue
+                    refreshed[key] = result
                 except (HTTPException,OSError,ValueError) as error:
                     errors[key] = connection_message(error)
                 if self.refresh_cancel.is_set():
@@ -1117,7 +1127,6 @@ class Companion:
         menu.add_separator()
         menu.add_command(label='收起气泡' if self.expanded else '展开重置时间', command=self.toggle)
         menu.add_command(label='重新读取账户快照', command=lambda: setattr(self,'last_read',0))
-        menu.add_command(label='浏览器取帖设置',command=self.show_browser_setup)
         menu.add_command(label='刷新 Codex 额度', command=self.refresh_usage,
                          state='disabled' if self.refresh_busy else 'normal')
         menu.add_command(label='关闭额度自动刷新（5分钟）' if self.quota_refresh.enabled else '开启额度自动刷新（5分钟）',
@@ -1147,24 +1156,6 @@ class Companion:
                                       'quota_auto_refresh': self.quota_refresh.enabled})
         except OSError:
             pass
-
-    def show_browser_setup(self):
-        dialog = tk.Toplevel(self.root)
-        dialog.title('浏览器取帖')
-        dialog.attributes('-topmost',True)
-        tk.Label(dialog,text='点击“刷新帖子”时使用 Microsoft Edge 加载 Tibo 主页。\n'
-                 '使用小精灵独立的浏览器会话，启动时显示上次缓存。\n'
-                 '出现登录或验证提示时，可打开下方窗口手动完成。',
-                 justify='left',padx=15,pady=15).pack()
-        def open_browser():
-            import subprocess
-            python = Path(sys.executable).with_name('python.exe')
-            subprocess.Popen([str(python),'-X','utf8',
-                str(Path(__file__).with_name('tibo_browser.py')),
-                '--profile',str(self.usage.parent/'tibo-browser-profile'),'--login'],
-                creationflags=subprocess.CREATE_NO_WINDOW if os.name=='nt' else 0)
-        tk.Button(dialog,text='打开取帖浏览器',command=open_browser).pack(pady=10)
-        tk.Button(dialog,text='关闭',command=dialog.destroy).pack(pady=10)
 
     def enable_overlay(self):
         self.canvas.configure(bg=TRANSPARENT)
@@ -1229,7 +1220,7 @@ def main():
         if sys.stderr is None:
             sys.stderr = crash_log
         faulthandler.enable(file=crash_log)
-        logging.info('Desktop companion 0.4.12 starting, pid=%s',os.getpid())
+        logging.info('Desktop companion 0.4.13 starting, pid=%s',os.getpid())
         app = Companion(args.usage,args.settings,args.windowed)
         app.root.mainloop()
         logging.info('Desktop companion closed normally')

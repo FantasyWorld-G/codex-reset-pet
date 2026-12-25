@@ -16,10 +16,11 @@ files = [ROOT/name for name in ('README.md','README.en.md','CHANGELOG.md','requi
                                '.agents/plugins/marketplace.json')]
 for directory in ('docs','plugins','scripts'):
     files.extend(p for p in (ROOT/directory).rglob('*') if p.is_file() and
-                 '__pycache__' not in p.parts and p.suffix not in ('.pyc','.pyo'))
+                 '__pycache__' not in p.parts and p.suffix not in ('.pyc','.pyo')
+                 and p.name != 'TiboReader.exe')
 files = sorted(set(files))
 for path in files:
-    if 'tibo-browser-profile' in path.parts:
+    if {'tibo-browser-profile', 'tibo-webview'}.intersection(path.parts):
         raise ValueError('Browser profiles must never be bundled')
     if 'voice-amitaro' in path.parts:
         raise ValueError('Personal licensed voice packs must not be bundled automatically')

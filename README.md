@@ -13,14 +13,14 @@ Windows 桌面常驻小精灵，显示 **Codex 账户额度重置** 与 **重置
 
 ## 通过 Codex 安装（优先入口）
 
-当前版本 **v0.4.12**，完整包内置当前 9 段互动语气音及 10 秒渐进催促音。下载发布包并解压后，双击 **install.cmd** 即可安装/升级并启动；也可使用下面的 Codex 安装方式。
+当前版本 **v0.4.13**，完整包内置当前 9 段互动语气音及 10 秒渐进催促音。下载发布包并解压后，双击 **install.cmd** 即可安装/升级并启动；也可使用下面的 Codex 安装方式。
 
 首次安装，在 **PowerShell 或 Codex 的 PowerShell 终端**依次执行两步。
 
 **1. 安装配套插件**（已安装可跳过）：
 
 ```powershell
-codex plugin marketplace add FantasyWorld-G/codex-reset-pet --ref v0.4.12
+codex plugin marketplace add FantasyWorld-G/codex-reset-pet --ref v0.4.13
 codex plugin add reset-reminder@codex-reset-pet
 ```
 
@@ -28,7 +28,7 @@ codex plugin add reset-reminder@codex-reset-pet
 
 ```powershell
 $file = "$env:TEMP\codex-reset-pet-install.ps1"
-Invoke-WebRequest -UseBasicParsing 'https://raw.githubusercontent.com/FantasyWorld-G/codex-reset-pet/v0.4.12/install.ps1' -OutFile $file
+Invoke-WebRequest -UseBasicParsing 'https://raw.githubusercontent.com/FantasyWorld-G/codex-reset-pet/v0.4.13/install.ps1' -OutFile $file
 powershell -NoProfile -ExecutionPolicy Bypass -File $file -SkipPlugin
 ```
 
@@ -93,7 +93,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File $file
 | 右键人物 | 表情互动、开关音效、额度自动刷新、临期用卡设置、退出 |
 | 刷新 / 刷新帖子 | 分别更新账户额度 / Tibo 在 X 上的最新帖子 |
 
-Tibo 最新帖子仅在点击“刷新帖子”时通过 Microsoft Edge 读取。启动时显示上次缓存。出现登录或验证提示时，可在人物右键菜单的“浏览器取帖设置”打开专用浏览器。
+点击“刷新帖子”后，小精灵先读取 X 公开主页，缺少帖子时再用内置 WebView2 加载网页脚本。无需浏览器扩展。启动时只显示缓存，首次加载可能需要一分钟以上。X 要求登录、验证或无法连接时保留上次内容。
 
 气泡显示额度、重置卡到期、Tibo 在 X 上的最新帖子和上次重置。账户倒计时按临近程度变色。帖子显示北京时间与原文，可点击“翻译”查看简体中文，或点击“查看原帖”打开 X。临期自动用卡默认关闭，需主动开启；电脑休眠或断网时无法保证执行。
 
